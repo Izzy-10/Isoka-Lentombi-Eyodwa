@@ -1,10 +1,11 @@
-import { useState } from "react";
-import { useLocation, useNavigate, useSearchParams, Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { useNavigate, useSearchParams, Link } from "react-router-dom";
 import Button from "../components/Button.jsx";
 import Field from "../components/Field.jsx";
 import ErrorText from "../components/ErrorText.jsx";
 import Logo from "../components/Logo.jsx";
 import ThemeButton from "../components/ThemeButton.jsx";
+import { useAuth } from "../context/AuthContext.jsx";
 import {
   sendOtp, confirmOtp, googleSignIn, emailSignIn, emailSignUp, friendlyError,
 } from "../services/auth.js";
@@ -13,8 +14,10 @@ const TABS = [["phone", "Phone"], ["email", "Email"]];
 
 export default function Login() {
   const [params] = useSearchParams();
-  const location = useLocation();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  // If Firebase signed you in but the sign-in window never reported back, carry on anyway
+  useEffect(() => { if (user) navigate("/", { replace: true }); }, [user, navigate]);
   const [signup, setSignup] = useState(params.get("mode") === "signup");
   const [tab, setTab] = useState("phone");
   const [phone, setPhone] = useState("");
@@ -61,9 +64,6 @@ export default function Login() {
       <h1 className="mt-10 font-display text-4xl font-extrabold gold-text">
         {signup ? "Create your account" : "Welcome back"}
       </h1>
-      {location.state?.notice && (
-        <p role="status" className="mt-3 text-sm text-muted">{location.state.notice}</p>
-      )}
 
       <div role="tablist" className="mt-8 grid grid-cols-2 rounded-xl border border-line p-1">
         {TABS.map(([id, label]) => (
