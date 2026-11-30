@@ -23,6 +23,7 @@ export default function BottomNav() {
             </span>
           )}
         </NavLink>
+        <NavLink to="/settings" className={link}>Settings</NavLink>
       </div>
     </nav>
   );
