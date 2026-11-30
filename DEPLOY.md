@@ -45,7 +45,8 @@ Phones and modern browsers block Firebase's default sign-in hand-off when your s
 Redeploy after step 1. If you later add your own domain, repeat this with that address.
 
 ## 4. Check the server is alive
-Open `https://YOUR-SITE.vercel.app/api/me` in your browser. You should see `{"detail":"Log in to continue."}`. That means the server is running. A 404 page means the `api` folder didn't deploy.
+Open `https://YOUR-SITE.vercel.app/api` in your browser. You should see something like `{"ok":true,"server":"isoka","firebase_key":"ok",...}`. It lists which server settings are present (never their values). Fix anything that says `missing` or `not valid`, then redeploy.
+If you see your website's page instead of that, the `api` folder (with `index.js`) isn't deployed, or `vercel.json` is the old one.
 
 ## 5. Paystack (when ready)
 Paystack → Settings → API Keys & Webhooks → webhook URL: `https://YOUR-SITE.vercel.app/api/payments/webhook`. Test with test cards first. Only switch to the live key after Paystack activates your business.
