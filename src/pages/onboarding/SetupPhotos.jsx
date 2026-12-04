@@ -6,6 +6,7 @@ import { useOnboarding } from "../../context/OnboardingContext.jsx";
 import { MAX_PHOTOS, MIN_PHOTOS } from "../../utils/constants.js";
 
 const MAX_MB = 8;
+const canSkipPhotos = import.meta.env.VITE_ALLOW_SKIP_PHOTOS === "1";
 
 export default function SetupPhotos() {
   const { photos, setPhotos } = useOnboarding();
@@ -63,9 +64,11 @@ export default function SetupPhotos() {
 
       <ErrorText>{error}</ErrorText>
       <Button onClick={next}>Continue</Button>
-      <Button variant="link" onClick={() => navigate("/onboarding/interests")}>
-        Skip photos for now
-      </Button>
+      {canSkipPhotos && (
+        <Button variant="link" onClick={() => navigate("/onboarding/interests")}>
+          Skip photos for now
+        </Button>
+      )}
       <Button variant="link" onClick={() => navigate("/onboarding/profile")}>Back</Button>
     </div>
   );

@@ -84,7 +84,9 @@ export function validateProfile(input, previous, userId) {
   if (!Array.isArray(photoUrls) || photoUrls.length > 10 || photoUrls.some((url) => !validatePhotoUrl(url, userId))) {
     throw new ApiError(400, "One or more profile photos are invalid.");
   }
-  if (!previous && photoUrls.length === 0) throw new ApiError(400, "Add at least one profile photo.");
+  if (!previous && photoUrls.length === 0 && process.env.ALLOW_NO_PHOTOS !== "1") {
+    throw new ApiError(400, "Add at least one profile photo.");
+  }
 
   const previousPhotoUrls = Array.isArray(previous?.photo_urls) ? previous.photo_urls : [];
   const hasNewPhoto = photoUrls.some((url) => !previousPhotoUrls.includes(url));
