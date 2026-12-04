@@ -6,6 +6,7 @@ const SAME_ORIGIN_API_PATHS = new Set([
   "/api/payments/me",
   "/api/discover",
   "/api/swipes",
+  "/api/matches",
 ]);
 
 function apiBaseFor(path) {
