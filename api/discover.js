@@ -25,7 +25,9 @@ export default async function handler(req, res) {
       .where(eq(profiles.userId, userId))
       .limit(1);
 
-    if (!toDiscoverCard(userId, ownProfile?.profile)) {
+    // Photos are optional for the signed-in user's own profile during testing. Other
+    // profiles still need a photo before they are included in Discover results.
+    if (!toDiscoverCard(userId, ownProfile?.profile, { requirePhoto: false })) {
       throw new ApiError(409, "Complete your profile before discovering people.");
     }
 

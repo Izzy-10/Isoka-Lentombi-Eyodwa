@@ -22,7 +22,7 @@ function isSafePhotoUrl(value) {
   }
 }
 
-export function toDiscoverCard(id, profile) {
+export function toDiscoverCard(id, profile, { requirePhoto = true } = {}) {
   if (!profile || typeof profile !== "object" || profile.accepted_terms !== true) return null;
 
   const age = ageFromDob(profile.dob);
@@ -31,7 +31,7 @@ export function toDiscoverCard(id, profile) {
   const province = typeof profile.province === "string" ? profile.province.trim() : "";
   const photos = Array.isArray(profile.photo_urls) ? profile.photo_urls.filter(isSafePhotoUrl) : [];
   if (!photos.length && isSafePhotoUrl(profile.profile_photo)) photos.push(profile.profile_photo);
-  if (!age || !displayName || !city || !province || !photos.length) return null;
+  if (!age || !displayName || !city || !province || (requirePhoto && !photos.length)) return null;
 
   return {
     id,
@@ -42,7 +42,7 @@ export function toDiscoverCard(id, profile) {
     province,
     bio: typeof profile.bio === "string" ? profile.bio : "",
     photo_urls: photos,
-    profile_photo: photos[0],
+    profile_photo: photos[0] || "",
     tiktok_username: typeof profile.tiktok_username === "string" ? profile.tiktok_username : "",
     interests: Array.isArray(profile.interests)
       ? profile.interests.filter((interest) => typeof interest === "string").slice(0, 10)
