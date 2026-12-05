@@ -33,7 +33,7 @@ export default function Matches() {
         <p className="py-20 text-center text-muted">No matches yet. Keep swiping and they'll show up here.</p>
       )}
 
-      <ul className="mt-6 grid gap-3">
+      <ul className="mt-6 grid grid-cols-1 gap-3">
         {items?.map((m) => (
           <li key={m.match_id} className="flex items-center gap-3 rounded-2xl border border-line bg-panel p-3">
             <Link to={`/chat/${m.match_id}`} className="flex min-w-0 flex-1 items-center gap-4">
