@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { createChatPoller } from "../src/services/chat-poller.js";
+
+const message = (id, senderId, sentAt) => ({
+  id,
+  sender_id: senderId,
+  content: id,
+  sent_at: sentAt,
+  is_read: false,
+});
+
+function createHarness(transport, { after } = {}) {
+  const scheduled = [];
+  const cancelled = [];
+  const events = { messages: [], reads: [], statuses: [], errors: [] };
+  let readyCount = 0;
+  let resolveReady;
+  const ready = new Promise((resolve) => { resolveReady = resolve; });
+  const chat = createChatPoller("fixture-match", {
+    after,
+    transport,
+    onMessage: (item) => events.messages.push(item),
+    onRead: (item) => events.reads.push(item),
+    onStatus: (status) => events.statuses.push(status),
+    onError: (error) => events.errors.push(error),
+    onReady: () => {
+      readyCount += 1;
+      resolveReady();
+    },
+    schedulePoll: (callback, delay) => {
+      const timer = { callback, delay };
+      scheduled.push(timer);
+      return timer;
+    },
+    cancelPoll: (timer) => cancelled.push(timer),
+  });
+  return { chat, ready, events, scheduled, cancelled, get readyCount() { return readyCount; } };
+}
+
+async function waitFor(predicate) {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.fail("Timed out waiting for poller state.");
+}
+
+describe("chat polling", () => {
+  it("loads history, advances the cursor, and delivers new messages and read receipts", async () => {
+    const first = message("first", "fixture-peer", "2026-12-06T12:00:00.000Z");
+    const next = message("next", "fixture-peer", "2026-12-06T12:00:04.000Z");
+    const calls = [];
+    const transport = {
+      getMessages: async (matchId) => {
+        calls.push(["history", matchId]);
+        return { results: [first], other_read_at: null };
+      },
+      getMessagesAfter: async (matchId, cursor) => {
+        calls.push(["after", matchId, cursor]);
+        return { results: [next], other_read_at: "2026-12-06T12:00:03.000Z" };
+      },
+      sendChatMessage: async () => { throw new Error("Unexpected send"); },
+      markChatRead: async () => {},
+    };
+    const harness = createHarness(transport);
+
+    await harness.ready;
+    assert.deepEqual(calls, [["history", "fixture-match"]]);
+    assert.deepEqual(harness.events.messages, [first]);
+    assert.deepEqual(harness.events.statuses, ["online"]);
+    assert.deepEqual(harness.events.errors, [""]);
+    assert.equal(harness.readyCount, 1);
+    assert.equal(harness.scheduled[0].delay, 4000);
+
+    await harness.scheduled[0].callback();
+
+    assert.deepEqual(calls[1], [
+      "after",
+      "fixture-match",
+      "2026-12-06T11:59:59.999Z",
+    ]);
+    assert.deepEqual(harness.events.messages, [first, next]);
+    assert.deepEqual(harness.events.reads, [{ other_read_at: "2026-12-06T12:00:03.000Z" }]);
+    assert.equal(harness.readyCount, 1);
+    harness.chat.close();
+  });
+
+  it("retries transient failures and returns online after recovery", async () => {
+    let attempts = 0;
+    const transport = {
+      getMessages: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          const error = new Error("Temporary network error");
+          error.status = 503;
+          throw error;
+        }
+        return { results: [], other_read_at: null };
+      },
+      getMessagesAfter: async () => ({ results: [], other_read_at: null }),
+      sendChatMessage: async () => {},
+      markChatRead: async () => {},
+    };
+    const harness = createHarness(transport);
+
+    await waitFor(() => harness.events.statuses.includes("offline") && harness.scheduled.length === 1);
+    assert.deepEqual(harness.events.statuses, ["offline"]);
+    assert.deepEqual(harness.events.errors, ["Temporary network error"]);
+    assert.equal(harness.scheduled.length, 1);
+
+    await harness.scheduled[0].callback();
+    await harness.ready;
+
+    assert.deepEqual(harness.events.statuses, ["offline", "online"]);
+    assert.deepEqual(harness.events.errors, ["Temporary network error", ""]);
+    assert.equal(attempts, 2);
+    assert.equal(harness.readyCount, 1);
+    harness.chat.close();
+  });
+
+  it("closes on an authentication error without scheduling another poll", async () => {
+    let attempts = 0;
+    const transport = {
+      getMessages: async () => {
+        attempts += 1;
+        const error = new Error("Log in to continue.");
+        error.status = 401;
+        throw error;
+      },
+      getMessagesAfter: async () => ({ results: [], other_read_at: null }),
+      sendChatMessage: async () => {},
+      markChatRead: async () => {},
+    };
+    const harness = createHarness(transport);
+
+    await waitFor(() => harness.events.statuses.includes("closed"));
+
+    assert.deepEqual(harness.events.statuses, ["closed"]);
+    assert.deepEqual(harness.events.errors, ["Log in to continue."]);
+    assert.equal(attempts, 1);
+    assert.equal(harness.scheduled.length, 0);
+    await assert.rejects(harness.chat.send("Should not send"), /chat is no longer available/);
+  });
+
+  it("cancels the pending poll and ignores its callback after close", async () => {
+    let incrementalCalls = 0;
+    const transport = {
+      getMessages: async () => ({ results: [], other_read_at: null }),
+      getMessagesAfter: async () => {
+        incrementalCalls += 1;
+        return { results: [], other_read_at: null };
+      },
+      sendChatMessage: async () => {},
+      markChatRead: async () => {},
+    };
+    const harness = createHarness(transport);
+
+    await harness.ready;
+    const pendingPoll = harness.scheduled[0];
+    harness.chat.close();
+    await pendingPoll.callback();
+
+    assert.deepEqual(harness.cancelled, [pendingPoll]);
+    assert.equal(incrementalCalls, 0);
+    assert.equal(harness.scheduled.length, 1);
+  });
+});
