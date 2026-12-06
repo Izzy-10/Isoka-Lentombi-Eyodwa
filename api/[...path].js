@@ -38,12 +38,14 @@ var pairId = (a, b) => [a, b].sort().join("_");
 var override = null;
 function init() {
   if (getApps().length) return;
-  const json = process.env.FIREBASE_CREDENTIALS_JSON;
-  if (!json) throw new HttpError(500, "The server is missing FIREBASE_CREDENTIALS_JSON.");
+  const json = process.env.FIREBASE_CREDENTIALS_JSON || process.env.GCP_SERVICE_ACCOUNT;
+  if (!json) throw new HttpError(500, "The server is missing Firebase Admin credentials.");
   try {
-    initializeApp({ credential: cert(JSON.parse(json)), storageBucket: process.env.FIREBASE_STORAGE_BUCKET || void 0 });
+    const serviceAccount = JSON.parse(json);
+    if (typeof serviceAccount.private_key === "string") serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, "\n");
+    initializeApp({ credential: cert(serviceAccount), storageBucket: process.env.FIREBASE_STORAGE_BUCKET || void 0 });
   } catch {
-    throw new HttpError(500, "FIREBASE_CREDENTIALS_JSON isn't valid. In Vercel, paste the whole text of the Firebase key file, then redeploy.");
+    throw new HttpError(500, "Firebase Admin credentials aren't valid service account JSON.");
   }
 }
 var db = () => override?.db ?? (init(), getFirestore());
@@ -876,6 +878,7 @@ async function purge({ headers }) {
 
 // api/_lib/router.js
 var ROUTES = [
+  ["GET", "/health", health, { public: true }],
   ["GET", "/me", me],
   ["GET", "/profiles/me", getProfile],
   ["PUT", "/profiles/me", putProfile],
@@ -908,6 +911,33 @@ var ROUTES = [
   ["POST", "/admin/reports/:id", actOnReport],
   ["GET", "/cron/purge", purge, { public: true }]
 ];
+async function health() {
+  const raw = process.env.FIREBASE_CREDENTIALS_JSON || process.env.GCP_SERVICE_ACCOUNT;
+  let key = "missing", project = null;
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      key = parsed.private_key && parsed.client_email ? "ok" : "incomplete service account JSON";
+      project = parsed.project_id || null;
+    } catch {
+      key = "invalid service account JSON";
+    }
+  }
+  const set = (value) => value ? "set" : "missing";
+  return {
+    status: 200,
+    body: {
+      ok: true,
+      server: "isoka",
+      firebase_key: key,
+      firebase_project: project,
+      storage_bucket: set(process.env.FIREBASE_STORAGE_BUCKET),
+      paystack_key: set(process.env.PAYSTACK_SECRET_KEY),
+      admin_ids: process.env.ADMIN_UIDS ? "set" : "none yet",
+      photos_optional: process.env.ALLOW_NO_PHOTOS === "1" ? "yes (testing mode)" : "no"
+    }
+  };
+}
 async function listNotifications({ uid }) {
   let docs;
   try {

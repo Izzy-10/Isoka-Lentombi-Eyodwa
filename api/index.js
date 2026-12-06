@@ -38,12 +38,14 @@ var pairId = (a, b) => [a, b].sort().join("_");
 var override = null;
 function init() {
   if (getApps().length) return;
-  const json = process.env.FIREBASE_CREDENTIALS_JSON;
-  if (!json) throw new HttpError(500, "The server is missing FIREBASE_CREDENTIALS_JSON.");
+  const json = process.env.FIREBASE_CREDENTIALS_JSON || process.env.GCP_SERVICE_ACCOUNT;
+  if (!json) throw new HttpError(500, "The server is missing Firebase Admin credentials.");
   try {
-    initializeApp({ credential: cert(JSON.parse(json)), storageBucket: process.env.FIREBASE_STORAGE_BUCKET || void 0 });
+    const serviceAccount = JSON.parse(json);
+    if (typeof serviceAccount.private_key === "string") serviceAccount.private_key = serviceAccount.private_key.replace(/\\n/g, "\n");
+    initializeApp({ credential: cert(serviceAccount), storageBucket: process.env.FIREBASE_STORAGE_BUCKET || void 0 });
   } catch {
-    throw new HttpError(500, "FIREBASE_CREDENTIALS_JSON isn't valid. In Vercel, paste the whole text of the Firebase key file, then redeploy.");
+    throw new HttpError(500, "Firebase Admin credentials aren't valid service account JSON.");
   }
 }
 var db = () => override?.db ?? (init(), getFirestore());
@@ -911,15 +913,15 @@ var ROUTES = [
   ["GET", "/cron/purge", purge, { public: true }]
 ];
 async function health() {
-  const raw = process.env.FIREBASE_CREDENTIALS_JSON;
+  const raw = process.env.FIREBASE_CREDENTIALS_JSON || process.env.GCP_SERVICE_ACCOUNT;
   let key = "missing", project = null;
   if (raw) {
     try {
       const k = JSON.parse(raw);
-      key = k.private_key && k.client_email ? "ok" : "incomplete: paste the whole key file";
+      key = k.private_key && k.client_email ? "ok" : "incomplete service account JSON";
       project = k.project_id || null;
     } catch {
-      key = "not valid JSON: paste the whole key file";
+      key = "invalid service account JSON";
     }
   }
   const set = (v) => v ? "set" : "missing";

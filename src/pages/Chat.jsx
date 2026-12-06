@@ -4,6 +4,7 @@ import SafetyMenu from "../components/SafetyMenu.jsx";
 import ErrorText from "../components/ErrorText.jsx";
 import VerifiedBadge from "../components/VerifiedBadge.jsx";
 import { getMatches, getMessages } from "../services/api.js";
+import { isLocalChatFixtureEnabled } from "../services/chat-fixture.js";
 import { openChat } from "../services/chat.js";
 
 const time = (iso) => new Date(iso).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" });
@@ -22,7 +23,7 @@ export default function Chat() {
   const bottom = useRef(null);
   const otherId = useRef(null);
 
-  // Load the person and the history, then open the socket
+  // Load the person and history, then start polling the authenticated REST API
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -37,20 +38,26 @@ export default function Chat() {
         setHasMore(h.results.length >= 50);
 
         chat.current = openChat(matchId, {
+          after: h.results.at(-1)?.sent_at,
           onStatus: setStatus,
           onError: setError,
-          onReady: () => chat.current?.markRead(),
-          onMessage: (d) => {
-            setMessages((list) => (list.some((x) => x.id === d.id) ? list : [...list, d]));
-            if (d.sender_id === otherId.current) chat.current?.markRead();
+          onReady: () => { void chat.current?.markRead(); },
+          onMessage: (message) => {
+            setMessages((list) => (list.some((item) => item.id === message.id) ? list : [...list, message]));
+            if (message.sender_id === otherId.current) void chat.current?.markRead();
           },
-          onRead: (d) => {
-            if (d.reader_id === otherId.current) {
-              setMessages((list) => list.map((x) => (x.sender_id !== otherId.current ? { ...x, is_read: true } : x)));
-            }
+          onRead: ({ other_read_at }) => {
+            const readAt = Date.parse(other_read_at);
+            if (!Number.isFinite(readAt)) return;
+            setMessages((list) => list.map((message) => (
+              message.sender_id !== otherId.current && Date.parse(message.sent_at) <= readAt
+                ? { ...message, is_read: true }
+                : message
+            )));
           },
         });
       } catch (e) {
+        if (!alive) return;
         setError(e.message);
         if (e.status === 404) navigate("/matches", { replace: true });
       }
@@ -60,12 +67,18 @@ export default function Chat() {
 
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [messages.length]);
 
-  const send = (e) => {
+  const send = async (e) => {
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
     e.preventDefault();
     const body = text.trim();
-    if (!body) return;
-    if (chat.current?.send(body)) { setText(""); setError(""); }
-    else setError("You're offline. Wait for the connection to return, then try again.");
+    if (!body || !chat.current) return;
+    setError("");
+    try {
+      await chat.current.send(body);
+      setText("");
+    } catch (error) {
+      setError(error.message || "Unable to send your message. Try again.");
+    }
   };
 
   const loadEarlier = useCallback(async () => {
@@ -91,6 +104,12 @@ export default function Chat() {
         </div>
         {profile && <button onClick={() => setSafety(true)} className="px-2 text-sm text-muted underline underline-offset-4">Report or block</button>}
       </header>
+
+      {isLocalChatFixtureEnabled() && (
+        <p className="border-b border-line bg-panel px-4 py-2 text-center text-xs text-muted" role="status">
+          Local-only chat fixture · messages are not sent or saved
+        </p>
+      )}
 
       <div className="flex-1 overflow-y-auto px-4 py-4">
         {hasMore && (

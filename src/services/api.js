@@ -1,4 +1,5 @@
 import { auth } from "./firebase.js";
+import { handleLocalChatFixtureRequest, isLocalChatFixtureEnabled } from "./chat-fixture.js";
 
 const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 const SAME_ORIGIN_API_PATHS = new Set([
@@ -14,10 +15,16 @@ const SAME_ORIGIN_API_PATHS = new Set([
 
 function apiBaseFor(path) {
   if (import.meta.env.DEV) return API_URL;
-  return SAME_ORIGIN_API_PATHS.has(path.split("?")[0]) ? "" : API_URL;
+  const pathname = path.split("?")[0];
+  const isSameOrigin = SAME_ORIGIN_API_PATHS.has(pathname) || pathname.startsWith("/api/matches/");
+  return isSameOrigin ? "" : API_URL;
 }
 
 async function authed(path, options = {}) {
+  if (isLocalChatFixtureEnabled() && path.startsWith("/api/matches")) {
+    return handleLocalChatFixtureRequest(path, options);
+  }
+
   const user = auth.currentUser;
   if (!user) {
     const error = new Error("Please sign in again.");
@@ -94,7 +101,13 @@ export const unmatch = (id) => authed(`/api/matches/${id}`, { method: "DELETE" }
 
 // Week 3
 export const getMessages = (matchId, before) =>
-  authed(`/api/matches/${matchId}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+  authed(`/api/matches/${encodeURIComponent(matchId)}/messages${before ? `?before=${encodeURIComponent(before)}` : ""}`);
+export const getMessagesAfter = (matchId, after) =>
+  authed(`/api/matches/${encodeURIComponent(matchId)}/messages?after=${encodeURIComponent(after)}`);
+export const sendChatMessage = (matchId, content) =>
+  authed(`/api/matches/${encodeURIComponent(matchId)}/messages`, { method: "POST", body: JSON.stringify({ content }) });
+export const markChatRead = (matchId) =>
+  authed(`/api/matches/${encodeURIComponent(matchId)}/read`, { method: "POST" });
 export const blockUser = (user_id) => authed("/api/blocks", { method: "POST", body: JSON.stringify({ user_id }) });
 export const reportUser = (user_id, reason, details) =>
   authed("/api/reports", { method: "POST", body: JSON.stringify({ user_id, reason, details }) });
