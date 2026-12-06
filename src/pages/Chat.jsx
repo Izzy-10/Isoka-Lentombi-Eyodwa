@@ -4,6 +4,7 @@ import SafetyMenu from "../components/SafetyMenu.jsx";
 import ErrorText from "../components/ErrorText.jsx";
 import VerifiedBadge from "../components/VerifiedBadge.jsx";
 import { getMatches, getMessages } from "../services/api.js";
+import { isLocalChatFixtureEnabled } from "../services/chat-fixture.js";
 import { openChat } from "../services/chat.js";
 
 const time = (iso) => new Date(iso).toLocaleTimeString("en-ZA", { hour: "2-digit", minute: "2-digit" });
@@ -103,6 +104,12 @@ export default function Chat() {
         </div>
         {profile && <button onClick={() => setSafety(true)} className="px-2 text-sm text-muted underline underline-offset-4">Report or block</button>}
       </header>
+
+      {isLocalChatFixtureEnabled() && (
+        <p className="border-b border-line bg-panel px-4 py-2 text-center text-xs text-muted" role="status">
+          Local-only chat fixture · messages are not sent or saved
+        </p>
+      )}
 
       <div className="flex-1 overflow-y-auto px-4 py-4">
         {hasMore && (

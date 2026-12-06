@@ -1,4 +1,5 @@
 import { auth } from "./firebase.js";
+import { handleLocalChatFixtureRequest, isLocalChatFixtureEnabled } from "./chat-fixture.js";
 
 const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 const SAME_ORIGIN_API_PATHS = new Set([
@@ -20,6 +21,10 @@ function apiBaseFor(path) {
 }
 
 async function authed(path, options = {}) {
+  if (isLocalChatFixtureEnabled() && path.startsWith("/api/matches")) {
+    return handleLocalChatFixtureRequest(path, options);
+  }
+
   const user = auth.currentUser;
   if (!user) {
     const error = new Error("Please sign in again.");
