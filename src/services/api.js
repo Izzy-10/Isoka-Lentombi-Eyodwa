@@ -1,5 +1,6 @@
 import { auth } from "./firebase.js";
 import { handleLocalChatFixtureRequest, isLocalChatFixtureEnabled } from "./chat-fixture.js";
+import { createApiError } from "./http-error.js";
 
 const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
 const SAME_ORIGIN_API_PATHS = new Set([
@@ -76,11 +77,7 @@ async function authed(path, options = {}) {
   }
 
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const error = new Error(body.detail || "Something went wrong. Try again.");
-    error.status = res.status;
-    throw error;
-  }
+  if (!res.ok) throw createApiError(res, body);
   return body;
 }
 
