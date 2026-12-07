@@ -236,8 +236,8 @@ describe("chat polling", () => {
     }
   });
 
-  it("retries request-timeout and too-early responses", async () => {
-    for (const status of [408, 425]) {
+  it("retries transient HTTP statuses", async () => {
+    for (const status of [408, 425, 500, 502, 504, 599]) {
       const transport = {
         getMessages: async () => {
           const error = new Error(`Temporary request error: ${status}`);
@@ -261,10 +261,15 @@ describe("chat polling", () => {
   it("stops polling on permanent HTTP errors", async () => {
     for (const [status, expectedStatus] of [
       [400, "failed"],
+      [403, "closed"],
+      [404, "closed"],
+      [405, "failed"],
+      [409, "failed"],
+      [410, "failed"],
       [422, "failed"],
+      [499, "failed"],
       [501, "failed"],
       [505, "failed"],
-      [404, "closed"],
     ]) {
       const transport = {
         getMessages: async () => {
