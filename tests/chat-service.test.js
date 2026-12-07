@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createChatPoller } from "../src/services/chat-poller.js";
+import { createChatPoller, parseRetryAfterDelay } from "../src/services/chat-poller.js";
 
 const message = (id, senderId, sentAt) => ({
   id,
@@ -10,7 +10,7 @@ const message = (id, senderId, sentAt) => ({
   is_read: false,
 });
 
-function createHarness(transport, { after, pollInterval, maxPollInterval, random } = {}) {
+function createHarness(transport, { after, pollInterval, maxPollInterval, random, now } = {}) {
   const scheduled = [];
   const cancelled = [];
   const events = { messages: [], reads: [], statuses: [], errors: [] };
@@ -22,6 +22,7 @@ function createHarness(transport, { after, pollInterval, maxPollInterval, random
     pollInterval,
     maxPollInterval,
     random,
+    now,
     transport,
     onMessage: (item) => events.messages.push(item),
     onRead: (item) => events.reads.push(item),
@@ -50,6 +51,16 @@ async function waitFor(predicate) {
 }
 
 describe("chat polling", () => {
+  it("parses Retry-After seconds and HTTP-date values", () => {
+    const now = Date.parse("2026-12-07T12:00:00.000Z");
+
+    assert.equal(parseRetryAfterDelay("12", now), 12_000);
+    assert.equal(parseRetryAfterDelay("Mon, 07 Dec 2026 12:01:00 GMT", now), 60_000);
+    assert.equal(parseRetryAfterDelay("Mon, 07 Dec 2026 11:59:00 GMT", now), 0);
+    assert.equal(parseRetryAfterDelay("invalid", now), null);
+    assert.equal(parseRetryAfterDelay("-5", now), null);
+  });
+
   it("loads history, advances the cursor, and delivers new messages and read receipts", async () => {
     const first = message("first", "fixture-peer", "2026-12-06T12:00:00.000Z");
     const next = message("next", "fixture-peer", "2026-12-06T12:00:04.000Z");
@@ -190,6 +201,39 @@ describe("chat polling", () => {
     assert.ok(upperDelay >= 50 && upperDelay < 100);
     minimumJitter.chat.close();
     maximumJitter.chat.close();
+  });
+
+  it("honors Retry-After seconds and dates beyond the client backoff cap", async () => {
+    const fixedNow = Date.parse("2026-12-07T12:00:00.000Z");
+    const retryCases = [
+      ["12", 12_000],
+      [new Date(fixedNow + 60_000).toUTCString(), 60_000],
+      ["2147484", 2_147_483_647],
+    ];
+
+    for (const [retryAfter, expectedDelay] of retryCases) {
+      const transport = {
+        getMessages: async () => {
+          const error = new Error("Please retry later.");
+          error.status = 429;
+          error.retryAfter = retryAfter;
+          throw error;
+        },
+        getMessagesAfter: async () => ({ results: [], other_read_at: null }),
+        sendChatMessage: async () => {},
+        markChatRead: async () => {},
+      };
+      const harness = createHarness(transport, {
+        pollInterval: 100,
+        maxPollInterval: 250,
+        random: () => 0,
+        now: () => fixedNow,
+      });
+
+      await waitFor(() => harness.scheduled.length === 1);
+      assert.equal(harness.scheduled[0].delay, expectedDelay);
+      harness.chat.close();
+    }
   });
 
   it("closes on an authentication error without scheduling another poll", async () => {

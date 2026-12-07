@@ -1,5 +1,18 @@
 const POLL_INTERVAL = 4000;
 const MAX_POLL_INTERVAL = 30_000;
+const MAX_TIMER_DELAY = 2_147_483_647;
+
+export function parseRetryAfterDelay(value, now = Date.now()) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const retryAfter = value.trim();
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(retryAfter)) {
+    if (!/^\d+$/.test(retryAfter)) return null;
+    const delay = Number(retryAfter) * 1000;
+    return Number.isFinite(delay) ? delay : null;
+  }
+  const retryAt = Date.parse(retryAfter);
+  return Number.isFinite(retryAt) ? Math.max(0, retryAt - now) : null;
+}
 
 export function createChatPoller(matchId, {
   onMessage,
@@ -14,13 +27,31 @@ export function createChatPoller(matchId, {
   pollInterval = POLL_INTERVAL,
   maxPollInterval = MAX_POLL_INTERVAL,
   random = Math.random,
+  now = Date.now,
 } = {}) {
   let closed = false;
   let inFlight = false;
   let ready = false;
   let consecutiveFailures = 0;
+  let retryAfterMs = null;
   let cursor = after ? new Date(Date.parse(after) - 1).toISOString() : null;
   let timer;
+
+  const scheduleAfter = (delay) => {
+    if (delay <= MAX_TIMER_DELAY) {
+      timer = schedulePoll(poll, delay);
+      return;
+    }
+
+    const deadline = now() + delay;
+    const scheduleChunk = () => {
+      if (closed) return;
+      const remaining = Math.max(0, deadline - now());
+      const callback = remaining > MAX_TIMER_DELAY ? scheduleChunk : poll;
+      timer = schedulePoll(callback, Math.min(remaining, MAX_TIMER_DELAY));
+    };
+    scheduleChunk();
+  };
 
   const poll = async () => {
     if (closed || inFlight) return;
@@ -29,6 +60,7 @@ export function createChatPoller(matchId, {
       const response = cursor ? await transport.getMessagesAfter(matchId, cursor) : await transport.getMessages(matchId);
       if (closed) return;
       consecutiveFailures = 0;
+      retryAfterMs = null;
       for (const message of response.results || []) onMessage?.(message);
       const newest = response.results?.at(-1)?.sent_at;
       if (newest) cursor = new Date(Date.parse(newest) - 1).toISOString();
@@ -48,21 +80,21 @@ export function createChatPoller(matchId, {
         return;
       }
       consecutiveFailures += 1;
+      retryAfterMs = parseRetryAfterDelay(error.retryAfter, now());
       onStatus("offline");
       onError(error.message || "Unable to reach chat. Retrying…");
     } finally {
       inFlight = false;
       if (!closed) {
-        if (consecutiveFailures === 0) {
-          timer = schedulePoll(poll, pollInterval);
-        } else {
+        let retryDelay = pollInterval;
+        if (consecutiveFailures > 0) {
           const backoff = Math.min(
             pollInterval * 2 ** (consecutiveFailures - 1),
             maxPollInterval,
           );
-          const jitteredBackoff = Math.max(1, Math.floor(backoff / 2 + random() * (backoff / 2)));
-          timer = schedulePoll(poll, jitteredBackoff);
+          retryDelay = Math.max(1, Math.floor(backoff / 2 + random() * (backoff / 2)));
         }
+        scheduleAfter(Math.max(retryDelay, retryAfterMs ?? 0));
       }
     }
   };
