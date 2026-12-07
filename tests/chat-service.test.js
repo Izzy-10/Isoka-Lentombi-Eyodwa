@@ -236,6 +236,57 @@ describe("chat polling", () => {
     }
   });
 
+  it("retries request-timeout and too-early responses", async () => {
+    for (const status of [408, 425]) {
+      const transport = {
+        getMessages: async () => {
+          const error = new Error(`Temporary request error: ${status}`);
+          error.status = status;
+          throw error;
+        },
+        getMessagesAfter: async () => ({ results: [], other_read_at: null }),
+        sendChatMessage: async () => {},
+        markChatRead: async () => {},
+      };
+      const harness = createHarness(transport, { pollInterval: 100, random: () => 0 });
+
+      await waitFor(() => harness.scheduled.length === 1);
+
+      assert.deepEqual(harness.events.statuses, ["offline"]);
+      assert.equal(harness.scheduled[0].delay, 50);
+      harness.chat.close();
+    }
+  });
+
+  it("stops polling on permanent HTTP errors", async () => {
+    for (const [status, expectedStatus] of [
+      [400, "failed"],
+      [422, "failed"],
+      [501, "failed"],
+      [505, "failed"],
+      [404, "closed"],
+    ]) {
+      const transport = {
+        getMessages: async () => {
+          const error = new Error(`Request rejected: ${status}`);
+          error.status = status;
+          throw error;
+        },
+        getMessagesAfter: async () => ({ results: [], other_read_at: null }),
+        sendChatMessage: async () => {},
+        markChatRead: async () => {},
+      };
+      const harness = createHarness(transport);
+
+      await waitFor(() => harness.events.statuses.includes(expectedStatus));
+
+      assert.deepEqual(harness.events.statuses, [expectedStatus]);
+      assert.deepEqual(harness.events.errors, [`Request rejected: ${status}`]);
+      assert.equal(harness.scheduled.length, 0);
+      await assert.rejects(harness.chat.send("Should not send"), /chat is no longer available/);
+    }
+  });
+
   it("closes on an authentication error without scheduling another poll", async () => {
     let attempts = 0;
     const transport = {

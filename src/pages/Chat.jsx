@@ -99,7 +99,7 @@ export default function Chat() {
         <div className="min-w-0 flex-1">
           <p className="truncate font-bold">{profile?.display_name || "Chat"} {profile?.verified && <VerifiedBadge size={16} />}</p>
           <p className="text-xs text-muted" aria-live="polite">
-            {status === "online" ? "Connected" : status === "offline" ? "Reconnecting…" : status === "closed" ? "Chat ended" : "Connecting…"}
+            {status === "online" ? "Connected" : status === "offline" ? "Reconnecting…" : status === "closed" ? "Chat ended" : status === "failed" ? "Chat unavailable" : "Connecting…"}
           </p>
         </div>
         {profile && <button onClick={() => setSafety(true)} className="px-2 text-sm text-muted underline underline-offset-4">Report or block</button>}

@@ -1,6 +1,16 @@
 const POLL_INTERVAL = 4000;
 const MAX_POLL_INTERVAL = 30_000;
 const MAX_TIMER_DELAY = 2_147_483_647;
+const RETRYABLE_HTTP_STATUSES = new Set([408, 425, 429]);
+const PERMANENT_SERVER_STATUSES = new Set([501, 505]);
+
+const isRetryablePollError = (error) => {
+  const status = error?.status;
+  if (!Number.isInteger(status)) return true;
+  return RETRYABLE_HTTP_STATUSES.has(status) || (
+    status >= 500 && status <= 599 && !PERMANENT_SERVER_STATUSES.has(status)
+  );
+};
 
 export function parseRetryAfterDelay(value, now = Date.now()) {
   if (typeof value !== "string" || !value.trim()) return null;
@@ -73,10 +83,10 @@ export function createChatPoller(matchId, {
       }
     } catch (error) {
       if (closed) return;
-      if ([401, 403, 404].includes(error.status)) {
+      if (!isRetryablePollError(error)) {
         closed = true;
-        onStatus("closed");
-        onError(error.message);
+        onStatus([401, 403, 404].includes(error.status) ? "closed" : "failed");
+        onError(error.message || "Chat polling stopped because the request was rejected.");
         return;
       }
       consecutiveFailures += 1;
