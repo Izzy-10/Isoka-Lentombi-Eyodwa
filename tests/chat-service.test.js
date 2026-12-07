@@ -10,7 +10,7 @@ const message = (id, senderId, sentAt) => ({
   is_read: false,
 });
 
-function createHarness(transport, { after, pollInterval, maxPollInterval } = {}) {
+function createHarness(transport, { after, pollInterval, maxPollInterval, random } = {}) {
   const scheduled = [];
   const cancelled = [];
   const events = { messages: [], reads: [], statuses: [], errors: [] };
@@ -21,6 +21,7 @@ function createHarness(transport, { after, pollInterval, maxPollInterval } = {})
     after,
     pollInterval,
     maxPollInterval,
+    random,
     transport,
     onMessage: (item) => events.messages.push(item),
     onRead: (item) => events.reads.push(item),
@@ -121,7 +122,7 @@ describe("chat polling", () => {
     harness.chat.close();
   });
 
-  it("backs off exponentially, caps retries, and resets after a successful poll", async () => {
+  it("backs off exponentially with jitter, caps retries, and resets after success", async () => {
     let attempts = 0;
     const transport = {
       getMessages: async () => {
@@ -137,15 +138,19 @@ describe("chat polling", () => {
       sendChatMessage: async () => {},
       markChatRead: async () => {},
     };
-    const harness = createHarness(transport, { pollInterval: 100, maxPollInterval: 250 });
+    const harness = createHarness(transport, {
+      pollInterval: 100,
+      maxPollInterval: 250,
+      random: () => 0.5,
+    });
 
     await waitFor(() => harness.scheduled.length === 1);
-    assert.equal(harness.scheduled[0].delay, 100);
+    assert.equal(harness.scheduled[0].delay, 75);
 
     await harness.scheduled[0].callback();
-    assert.equal(harness.scheduled[1].delay, 200);
+    assert.equal(harness.scheduled[1].delay, 150);
     await harness.scheduled[1].callback();
-    assert.equal(harness.scheduled[2].delay, 250);
+    assert.equal(harness.scheduled[2].delay, 187);
     await harness.scheduled[2].callback();
     await harness.ready;
 
@@ -159,6 +164,32 @@ describe("chat polling", () => {
     ]);
     assert.equal(attempts, 4);
     harness.chat.close();
+  });
+
+  it("keeps retry delays inside the equal-jitter window", async () => {
+    const failingTransport = {
+      getMessages: async () => {
+        const error = new Error("Temporary network error");
+        error.status = 503;
+        throw error;
+      },
+      getMessagesAfter: async () => ({ results: [], other_read_at: null }),
+      sendChatMessage: async () => {},
+      markChatRead: async () => {},
+    };
+    const minimumJitter = createHarness(failingTransport, { pollInterval: 100, random: () => 0 });
+    const maximumJitter = createHarness(failingTransport, { pollInterval: 100, random: () => 0.99 });
+
+    await waitFor(() => minimumJitter.scheduled.length === 1 && maximumJitter.scheduled.length === 1);
+
+    const lowerDelay = minimumJitter.scheduled[0].delay;
+    const upperDelay = maximumJitter.scheduled[0].delay;
+    assert.equal(lowerDelay, 50);
+    assert.equal(upperDelay, 99);
+    assert.ok(lowerDelay >= 50 && lowerDelay < 100);
+    assert.ok(upperDelay >= 50 && upperDelay < 100);
+    minimumJitter.chat.close();
+    maximumJitter.chat.close();
   });
 
   it("closes on an authentication error without scheduling another poll", async () => {

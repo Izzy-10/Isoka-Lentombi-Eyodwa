@@ -13,6 +13,7 @@ export function createChatPoller(matchId, {
   cancelPoll = clearTimeout,
   pollInterval = POLL_INTERVAL,
   maxPollInterval = MAX_POLL_INTERVAL,
+  random = Math.random,
 } = {}) {
   let closed = false;
   let inFlight = false;
@@ -52,11 +53,16 @@ export function createChatPoller(matchId, {
     } finally {
       inFlight = false;
       if (!closed) {
-        const backoff = Math.min(
-          pollInterval * 2 ** Math.max(0, consecutiveFailures - 1),
-          maxPollInterval,
-        );
-        timer = schedulePoll(poll, backoff);
+        if (consecutiveFailures === 0) {
+          timer = schedulePoll(poll, pollInterval);
+        } else {
+          const backoff = Math.min(
+            pollInterval * 2 ** (consecutiveFailures - 1),
+            maxPollInterval,
+          );
+          const jitteredBackoff = Math.max(1, Math.floor(backoff / 2 + random() * (backoff / 2)));
+          timer = schedulePoll(poll, jitteredBackoff);
+        }
       }
     }
   };
