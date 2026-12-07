@@ -10,7 +10,7 @@ const message = (id, senderId, sentAt) => ({
   is_read: false,
 });
 
-function createHarness(transport, { after } = {}) {
+function createHarness(transport, { after, pollInterval, maxPollInterval } = {}) {
   const scheduled = [];
   const cancelled = [];
   const events = { messages: [], reads: [], statuses: [], errors: [] };
@@ -19,6 +19,8 @@ function createHarness(transport, { after } = {}) {
   const ready = new Promise((resolve) => { resolveReady = resolve; });
   const chat = createChatPoller("fixture-match", {
     after,
+    pollInterval,
+    maxPollInterval,
     transport,
     onMessage: (item) => events.messages.push(item),
     onRead: (item) => events.reads.push(item),
@@ -116,6 +118,46 @@ describe("chat polling", () => {
     assert.deepEqual(harness.events.errors, ["Temporary network error", ""]);
     assert.equal(attempts, 2);
     assert.equal(harness.readyCount, 1);
+    harness.chat.close();
+  });
+
+  it("backs off exponentially, caps retries, and resets after a successful poll", async () => {
+    let attempts = 0;
+    const transport = {
+      getMessages: async () => {
+        attempts += 1;
+        if (attempts <= 3) {
+          const error = new Error("Temporary network error");
+          error.status = 503;
+          throw error;
+        }
+        return { results: [], other_read_at: null };
+      },
+      getMessagesAfter: async () => ({ results: [], other_read_at: null }),
+      sendChatMessage: async () => {},
+      markChatRead: async () => {},
+    };
+    const harness = createHarness(transport, { pollInterval: 100, maxPollInterval: 250 });
+
+    await waitFor(() => harness.scheduled.length === 1);
+    assert.equal(harness.scheduled[0].delay, 100);
+
+    await harness.scheduled[0].callback();
+    assert.equal(harness.scheduled[1].delay, 200);
+    await harness.scheduled[1].callback();
+    assert.equal(harness.scheduled[2].delay, 250);
+    await harness.scheduled[2].callback();
+    await harness.ready;
+
+    assert.equal(harness.scheduled[3].delay, 100);
+    assert.deepEqual(harness.events.statuses, ["offline", "offline", "offline", "online"]);
+    assert.deepEqual(harness.events.errors, [
+      "Temporary network error",
+      "Temporary network error",
+      "Temporary network error",
+      "",
+    ]);
+    assert.equal(attempts, 4);
     harness.chat.close();
   });
 

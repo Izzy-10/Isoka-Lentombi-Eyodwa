@@ -1,4 +1,5 @@
 const POLL_INTERVAL = 4000;
+const MAX_POLL_INTERVAL = 30_000;
 
 export function createChatPoller(matchId, {
   onMessage,
@@ -11,10 +12,12 @@ export function createChatPoller(matchId, {
   schedulePoll = setTimeout,
   cancelPoll = clearTimeout,
   pollInterval = POLL_INTERVAL,
+  maxPollInterval = MAX_POLL_INTERVAL,
 } = {}) {
   let closed = false;
   let inFlight = false;
   let ready = false;
+  let consecutiveFailures = 0;
   let cursor = after ? new Date(Date.parse(after) - 1).toISOString() : null;
   let timer;
 
@@ -24,6 +27,7 @@ export function createChatPoller(matchId, {
     try {
       const response = cursor ? await transport.getMessagesAfter(matchId, cursor) : await transport.getMessages(matchId);
       if (closed) return;
+      consecutiveFailures = 0;
       for (const message of response.results || []) onMessage?.(message);
       const newest = response.results?.at(-1)?.sent_at;
       if (newest) cursor = new Date(Date.parse(newest) - 1).toISOString();
@@ -42,11 +46,18 @@ export function createChatPoller(matchId, {
         onError(error.message);
         return;
       }
+      consecutiveFailures += 1;
       onStatus("offline");
       onError(error.message || "Unable to reach chat. Retrying…");
     } finally {
       inFlight = false;
-      if (!closed) timer = schedulePoll(poll, pollInterval);
+      if (!closed) {
+        const backoff = Math.min(
+          pollInterval * 2 ** Math.max(0, consecutiveFailures - 1),
+          maxPollInterval,
+        );
+        timer = schedulePoll(poll, backoff);
+      }
     }
   };
 
