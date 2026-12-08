@@ -17,6 +17,7 @@ export default function Chat() {
   const [text, setText] = useState("");
   const [status, setStatus] = useState("connecting");
   const [error, setError] = useState("");
+  const [reconnecting, setReconnecting] = useState(false);
   const [safety, setSafety] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const chat = useRef(null);
@@ -39,7 +40,10 @@ export default function Chat() {
 
         chat.current = openChat(matchId, {
           after: h.results.at(-1)?.sent_at,
-          onStatus: setStatus,
+          onStatus: (nextStatus) => {
+            setStatus(nextStatus);
+            setReconnecting(false);
+          },
           onError: setError,
           onReady: () => { void chat.current?.markRead(); },
           onMessage: (message) => {
@@ -66,6 +70,10 @@ export default function Chat() {
   }, [matchId, navigate]);
 
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [messages.length]);
+
+  const reconnect = () => {
+    if (chat.current?.reconnect()) setReconnecting(true);
+  };
 
   const send = async (e) => {
     if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
@@ -141,6 +149,12 @@ export default function Chat() {
       <form onSubmit={send} className="border-t border-line px-4 pt-3"
         style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))" }}>
         <ErrorText>{error}</ErrorText>
+        {status === "offline" && (
+          <button type="button" onClick={reconnect} disabled={reconnecting}
+            className="mb-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-semibold text-gold underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold disabled:cursor-not-allowed disabled:opacity-50">
+            {reconnecting ? "Reconnecting…" : "Reconnect now"}
+          </button>
+        )}
         <div className="flex gap-2">
           <input aria-label="Message" value={text} maxLength={1000} autoComplete="off"
             onChange={(e) => setText(e.target.value)} placeholder="Write a message"

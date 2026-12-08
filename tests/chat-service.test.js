@@ -133,6 +133,37 @@ describe("chat polling", () => {
     harness.chat.close();
   });
 
+  it("manually reconnects immediately and resets the retry backoff", async () => {
+    let attempts = 0;
+    const transport = {
+      getMessages: async () => {
+        attempts += 1;
+        if (attempts === 1) {
+          const error = new Error("Temporary network error");
+          error.status = 503;
+          throw error;
+        }
+        return { results: [], other_read_at: null };
+      },
+      getMessagesAfter: async () => ({ results: [], other_read_at: null }),
+      sendChatMessage: async () => {},
+      markChatRead: async () => {},
+    };
+    const harness = createHarness(transport, { pollInterval: 100, random: () => 0 });
+
+    await waitFor(() => harness.events.statuses.includes("offline") && harness.scheduled.length === 1);
+    const pendingRetry = harness.scheduled[0];
+    assert.equal(harness.chat.reconnect(), true);
+    await harness.ready;
+
+    assert.deepEqual(harness.events.statuses, ["offline", "online"]);
+    assert.equal(attempts, 2);
+    assert.deepEqual(harness.cancelled, [pendingRetry]);
+    assert.equal(harness.scheduled[1].delay, 100);
+    assert.equal(harness.chat.reconnect(), false);
+    harness.chat.close();
+  });
+
   it("backs off exponentially with jitter, caps retries, and resets after success", async () => {
     let attempts = 0;
     const transport = {
