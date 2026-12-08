@@ -152,7 +152,7 @@ export default function Chat() {
         {status === "offline" && (
           <button type="button" onClick={reconnect} disabled={reconnecting}
             className="mb-2 inline-flex min-h-11 items-center rounded-lg px-2 text-sm font-semibold text-gold underline underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold disabled:cursor-not-allowed disabled:opacity-50">
-            {reconnecting ? "Reconnecting…" : "Reconnect now"}
+            {reconnecting ? "Reconnecting…" : "Try again"}
           </button>
         )}
         <div className="flex gap-2">
