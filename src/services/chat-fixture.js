@@ -24,6 +24,7 @@ export function createLocalChatFixture({
   now = () => Date.now(),
   scheduleReply = (callback) => setTimeout(callback, 700),
   cancelReply = (timer) => clearTimeout(timer),
+  shouldFailPoll = () => false,
 } = {}) {
   const initialMessage = {
     id: "fixture-welcome",
@@ -79,6 +80,12 @@ export function createLocalChatFixture({
     if (method === "GET") {
       const after = url.searchParams.get("after");
       const before = url.searchParams.get("before");
+      if (after && shouldFailPoll()) {
+        const error = new Error("Temporary fixture outage. Reconnect to try again.");
+        error.status = 503;
+        error.retryAfter = "60";
+        throw error;
+      }
       let results = messages;
       if (after) results = results.filter((message) => Date.parse(message.sent_at) > Date.parse(after));
       if (before) results = results.filter((message) => Date.parse(message.sent_at) < Date.parse(before));
@@ -139,7 +146,11 @@ export function createLocalChatFixture({
   return { handleRequest };
 }
 
-const localChatFixture = createLocalChatFixture();
+const localChatFixture = createLocalChatFixture({
+  shouldFailPoll: () =>
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("chatFixtureOffline") === "1",
+});
 
 export function isLocalChatFixtureEnabled() {
   return isEnabled();

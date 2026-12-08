@@ -40,6 +40,21 @@ describe("local chat fixture", () => {
     assert.match(history.results[0].content, /local demo match/);
   });
 
+  it("can hold and clear a simulated polling outage for reconnect testing", () => {
+    let offline = true;
+    const fixture = createLocalChatFixture({ shouldFailPoll: () => offline });
+    const pollPath = "/api/matches/fixture-match/messages?after=2030-01-01T00%3A00%3A00.000Z";
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      assert.throws(
+        () => fixture.handleRequest(pollPath),
+        { status: 503, message: "Temporary fixture outage. Reconnect to try again.", retryAfter: "60" },
+      );
+    }
+    offline = false;
+    assert.deepEqual(fixture.handleRequest(pollPath).results, []);
+  });
+
   it("stores a sent message in memory and returns a scripted peer reply", () => {
     const { fixture, scheduledReplies } = createTestFixture();
     const sent = fixture.handleRequest("/api/matches/fixture-match/messages", {

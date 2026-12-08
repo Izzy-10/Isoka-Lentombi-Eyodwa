@@ -112,6 +112,15 @@ export function createChatPoller(matchId, {
   void poll();
 
   return {
+    reconnect: () => {
+      if (closed || inFlight || consecutiveFailures === 0) return false;
+      cancelPoll(timer);
+      timer = undefined;
+      consecutiveFailures = 0;
+      retryAfterMs = null;
+      void poll();
+      return true;
+    },
     send: async (content) => {
       if (closed) throw new Error("This chat is no longer available.");
       const message = await transport.sendChatMessage(matchId, content);
